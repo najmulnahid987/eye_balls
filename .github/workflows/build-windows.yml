@@ -259,13 +259,23 @@ jobs:
             Stop-Process -Id $uninstall.Id -Force
             throw 'NSIS uninstaller timed out.'
           }
-          if (
-            $uninstall.ExitCode -ne 0 -or
-            (Test-Path $installedExe) -or
-            (Test-Path $desktopShortcut.FullName) -or
-            (Test-Path $startMenuShortcut.FullName)
-          ) {
-            throw 'NSIS uninstall did not remove the installed application.'
+          $pathsToRemove = @(
+            $installedExe,
+            $desktopShortcut.FullName,
+            $startMenuShortcut.FullName
+          )
+          $deadline = [DateTime]::UtcNow.AddSeconds(20)
+          do {
+            $remainingPaths = @($pathsToRemove | Where-Object { Test-Path -LiteralPath $_ })
+            if ($remainingPaths.Count -eq 0) {
+              break
+            }
+            Start-Sleep -Milliseconds 500
+          } while ([DateTime]::UtcNow -lt $deadline)
+
+          if ($uninstall.ExitCode -ne 0 -or $remainingPaths.Count -gt 0) {
+            $remaining = if ($remainingPaths.Count -gt 0) { $remainingPaths -join ', ' } else { 'none' }
+            throw "NSIS uninstaller exited with code $($uninstall.ExitCode); remaining paths: $remaining."
           }
           Write-Host 'NSIS installation, shortcuts, installed SQLite smoke test, and uninstall passed.'
 
