@@ -5,7 +5,7 @@
   "description": "Offline eyeBalls productivity application",
   "main": "main.js",
   "scripts": {
-    "dist:win": "electron-builder --win nsis --x64",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
     "rebuild:native": "electron-rebuild -w better-sqlite3",
     "build:native:electron": "npm run build-release --prefix node_modules/better-sqlite3",
     "start": "electron .",
