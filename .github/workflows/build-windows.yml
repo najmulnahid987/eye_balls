@@ -105,8 +105,18 @@ jobs:
           Write-Host "Full dependency audit exit code: $auditExitCode; high=$($counts.high), moderate=$($counts.moderate)"
           exit 0
 
-      - name: Rebuild better-sqlite3 for Electron
-        run: npm run rebuild:native
+      - name: Build better-sqlite3 against Electron headers
+        shell: pwsh
+        run: |
+          $electronVersion = node -p "require('electron/package.json').version"
+          $env:npm_config_target = $electronVersion
+          $env:npm_config_runtime = 'electron'
+          $env:npm_config_disturl = 'https://electronjs.org/headers'
+          $env:npm_config_arch = 'x64'
+          npm run build:native:electron
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
 
       - name: Verify Electron ABI and native binary
         shell: pwsh
@@ -114,8 +124,8 @@ jobs:
           node -e "const abi = require('node-abi'); const version = require('electron/package.json').version; console.log('Electron ' + version + ', ABI ' + abi.getAbi(version, 'electron') + ', target x64');"
 
           $native = 'node_modules\better-sqlite3\build\Release\better_sqlite3.node'
-          if (-not (Test-Path $native)) {
-            throw "Electron-rebuilt better-sqlite3 binary was not found at $native."
+          if (-not (Test-Path -LiteralPath $native)) {
+            throw "Electron-targeted better-sqlite3 build output was not found at $native."
           }
 
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $native))
@@ -124,7 +134,7 @@ jobs:
           if ($machine -ne 0x8664) {
             throw ('Expected x64 native binary (0x8664), found 0x{0:X4}.' -f $machine)
           }
-          Write-Host "Electron native module is x64: $native"
+          Write-Host "Electron-targeted better-sqlite3 native module is x64: $native"
 
       - name: Build Windows x64 NSIS installer
         run: npm run dist:win
