@@ -1,0 +1,74 @@
+{
+  "name": "timer_me",
+  "productName": "eyeBalls",
+  "version": "1.0.0",
+  "description": "Offline eyeBalls productivity application",
+  "main": "main.js",
+  "scripts": {
+    "dist:win": "electron-builder --win nsis --x64",
+    "rebuild:native": "electron-rebuild -w better-sqlite3",
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true
+  },
+  "build": {
+    "appId": "com.eyeballs.productivity",
+    "productName": "eyeBalls",
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "**/*",
+      "!test/**",
+      "!.github/**",
+      "!release/**",
+      "!package-lock.json",
+      "!**/*.sqlite",
+      "!**/*.sqlite-*",
+      "!**/.env",
+      "!**/.env.*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "eyeBalls-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "eyeBalls",
+      "uninstallDisplayName": "eyeBalls",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico"
+    }
+  }
+}

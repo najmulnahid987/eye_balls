@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'">
+    <title>eyeBalls</title>
+    <link rel="icon" type="image/png" href="./assets/icon.png">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./date-utils.js" defer></script>
+    <script src="./renderer.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="app-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">e</span>
+          <div>
+            <h1>eyeBalls</h1>
+            <p class="brand-caption">Electron is running successfully.</p>
+          </div>
+        </div>
+        <div class="app-meta" aria-label="Application status">
+          <p id="database-status" aria-live="polite">Checking database...</p>
+          <p id="app-version" aria-live="polite">Loading version...</p>
+        </div>
+      </header>
+
+      <section id="login-screen" class="auth-screen" aria-labelledby="login-heading">
+        <div class="auth-intro">
+          <p class="eyebrow">YOUR DAY, IN FOCUS</p>
+          <h2 id="login-heading">Welcome back</h2>
+          <p>Log in to continue with your day.</p>
+        </div>
+        <form id="login-form">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" maxlength="64" required>
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <button class="button button-primary" type="submit">Log in</button>
+        </form>
+        <p id="login-error" class="auth-message" role="alert" aria-live="polite"></p>
+        <p class="auth-switch">New here? <button id="show-register" class="text-button" type="button">Create an account</button></p>
+      </section>
+
+      <section id="register-screen" class="auth-screen" aria-labelledby="register-heading" hidden>
+        <div class="auth-intro">
+          <p class="eyebrow">A LITTLE MORE FOCUS</p>
+          <h2 id="register-heading">Create your account</h2>
+          <p>Set up a space for the things you want to get done.</p>
+        </div>
+        <form id="register-form">
+          <label for="register-username">Username</label>
+          <input id="register-username" name="username" type="text" autocomplete="username" maxlength="64" required>
+          <label for="register-password">Password</label>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+          <button class="button button-primary" type="submit">Create account</button>
+        </form>
+        <p id="register-error" class="auth-message" role="alert" aria-live="polite"></p>
+        <p class="auth-switch">Already have an account? <button id="show-login" class="text-button" type="button">Log in</button></p>
+      </section>
+
+      <section id="session-screen" class="dashboard" hidden>
+        <div class="session-header">
+          <p id="session-username"></p>
+          <button id="logout-button" class="button button-quiet" type="button">Log out</button>
+          <p id="session-error" class="auth-message" role="alert" aria-live="polite"></p>
+        </div>
+
+        <section id="date-selector" class="date-panel" aria-labelledby="selected-date">
+          <div class="date-panel-header">
+            <div>
+              <p class="eyebrow">YOUR WEEK</p>
+              <h2 id="selected-date" aria-live="polite"></h2>
+            </div>
+            <nav class="date-navigation" aria-label="Week navigation">
+              <button id="previous-week" class="button button-quiet" type="button" aria-label="Previous week">←</button>
+              <button id="today-button" class="button button-quiet" type="button">Today</button>
+              <button id="next-week" class="button button-quiet" type="button" aria-label="Next week">→</button>
+            </nav>
+          </div>
+          <div id="date-status-counters" class="date-status-counters" aria-label="Date status totals" aria-live="polite" hidden>
+            <p><strong id="date-status-total">0</strong><span>Total dates</span></p>
+            <p><strong id="date-status-checked">0</strong><span>Checked</span></p>
+            <p><strong id="date-status-unchecked">0</strong><span>Unchecked</span></p>
+            <p><strong id="date-status-none">0</strong><span>None</span></p>
+          </div>
+          <p id="date-status-message" role="status" aria-live="polite" hidden></p>
+          <p id="date-status-error" class="auth-message" role="alert" aria-live="polite"></p>
+          <div id="week-dates" class="week-dates" role="group" aria-label="Choose a date"></div>
+        </section>
+
+        <section id="streak-section" class="streak-panel" aria-labelledby="streak-heading">
+          <div class="streak-overview">
+            <p class="eyebrow">STAY CONSISTENT</p>
+            <h2 id="streak-heading">Current streak</h2>
+            <output id="streak-current" class="streak-display" aria-label="Current streak duration" aria-live="off">00:00:00</output>
+            <p class="streak-status">
+              <span id="streak-status-indicator" class="streak-indicator" data-state="not_started" aria-hidden="true"></span>
+              <span id="streak-status" role="status" aria-live="polite">Not started</span>
+            </p>
+          </div>
+          <div class="streak-details">
+            <p class="streak-longest-label">Longest streak</p>
+            <p id="streak-longest" class="streak-longest">00:00:00</p>
+            <p id="streak-error" class="auth-message" role="alert" aria-live="polite"></p>
+            <div class="streak-actions" aria-label="Streak controls">
+              <button id="streak-start" class="button button-primary" type="button">Start streak</button>
+              <button id="streak-reset" class="button button-quiet" type="button" hidden>Reset streak</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="tasks-section" class="tasks-panel" aria-labelledby="tasks-heading">
+          <div class="tasks-header">
+            <div>
+              <p class="eyebrow">STAY ON TRACK</p>
+              <h2 id="tasks-heading">Tasks</h2>
+            </div>
+            <p id="completion-counter" aria-live="polite">0/0 completed</p>
+          </div>
+          <form id="task-form">
+            <label class="visually-hidden" for="task-title">New task</label>
+            <input id="task-title" name="title" type="text" maxlength="400" placeholder="Add a task…" required>
+            <button class="button button-primary" type="submit">Add task</button>
+          </form>
+          <p id="task-error" class="auth-message" role="alert" aria-live="polite"></p>
+          <p id="task-empty" aria-live="polite" hidden>No tasks for this date.</p>
+          <ul id="task-list" aria-label="Tasks for selected date"></ul>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>

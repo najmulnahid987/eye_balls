@@ -1,0 +1,303 @@
+name: Build eyeBalls Windows Installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+
+      - name: Set up Python for node-gyp
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify Windows native build tools
+        shell: pwsh
+        run: |
+          $python = Get-Command python.exe -ErrorAction Stop
+          & $python.Source --version
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Python 3 is required to rebuild better-sqlite3.'
+          }
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) {
+            throw 'Visual Studio Installer (vswhere.exe) was not found.'
+          }
+
+          $vsInstall = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsInstall) {
+            throw 'Visual Studio C++ Build Tools were not found.'
+          }
+
+          $msvcRoot = Join-Path $vsInstall 'VC\Tools\MSVC'
+          $msvc = Get-ChildItem $msvcRoot -Directory | Where-Object {
+            Test-Path (Join-Path $_.FullName 'bin\Hostx64\x64\cl.exe')
+          } | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $msvc) {
+            throw 'The x64 MSVC compiler was not found.'
+          }
+
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
+          if (-not (Test-Path $sdkRoot)) {
+            throw 'The Windows 10/11 SDK was not found.'
+          }
+          $sdk = Get-ChildItem $sdkRoot -Directory | Where-Object {
+            (Test-Path (Join-Path $_.FullName 'ucrt')) -and
+            (Test-Path (Join-Path $_.FullName 'um')) -and
+            (Test-Path (Join-Path $_.FullName 'shared'))
+          } | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) {
+            throw 'The Windows SDK C/C++ headers were not found.'
+          }
+
+          Write-Host "Python: $(& $python.Source --version)"
+          Write-Host "MSVC: $($msvc.FullName)"
+          Write-Host "Windows SDK: $($sdk.FullName)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check syntax and tests
+        shell: pwsh
+        run: |
+          foreach ($file in @('main.js', 'preload.js', 'renderer.js', 'database.js', 'auth.js')) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+            }
+          }
+          npm test
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Check production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Record full dependency audit
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $auditOutput = npm audit --json 2>$null
+          $auditExitCode = $LASTEXITCODE
+          $auditText = $auditOutput -join "`n"
+          $auditPath = Join-Path $env:RUNNER_TEMP 'eyeballs-npm-audit.json'
+          $auditText | Set-Content -LiteralPath $auditPath -Encoding utf8
+          $audit = $auditText | ConvertFrom-Json
+          $counts = $audit.metadata.vulnerabilities
+          "FULL_AUDIT_HIGH=$($counts.high)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FULL_AUDIT_MODERATE=$($counts.moderate)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Full dependency audit exit code: $auditExitCode; high=$($counts.high), moderate=$($counts.moderate)"
+          exit 0
+
+      - name: Rebuild better-sqlite3 for Electron
+        run: npm run rebuild:native
+
+      - name: Verify Electron ABI and native binary
+        shell: pwsh
+        run: |
+          node -e "const abi = require('node-abi'); const version = require('electron/package.json').version; console.log('Electron ' + version + ', ABI ' + abi.getAbi(version, 'electron') + ', target x64');"
+
+          $native = 'node_modules\better-sqlite3\build\Release\better_sqlite3.node'
+          if (-not (Test-Path $native)) {
+            throw "Electron-rebuilt better-sqlite3 binary was not found at $native."
+          }
+
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $native))
+          $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0x8664) {
+            throw ('Expected x64 native binary (0x8664), found 0x{0:X4}.' -f $machine)
+          }
+          Write-Host "Electron native module is x64: $native"
+
+      - name: Build Windows x64 NSIS installer
+        run: npm run dist:win
+
+      - name: Smoke test packaged application
+        shell: pwsh
+        run: |
+          $appRoot = 'release\win-unpacked'
+          $exe = Join-Path $appRoot 'eyeBalls.exe'
+          $asar = Join-Path $appRoot 'resources\app.asar'
+          $nativeRoot = Join-Path $appRoot 'resources\app.asar.unpacked\node_modules\better-sqlite3'
+
+          if (-not (Test-Path $exe)) {
+            throw "Packaged application executable is missing: $exe."
+          }
+          if (-not (Test-Path $asar)) {
+            throw "Packaged application archive is missing: $asar."
+          }
+
+          $verifyAsar = @'
+          const asar = require('@electron/asar');
+          const archive = 'release/win-unpacked/resources/app.asar';
+          const files = new Set(asar.listPackage(archive).map((file) => `/${file.replace(/^[/\\]+/, '').replace(/\\/g, '/')}`));
+          const required = [
+            '/main.js',
+            '/preload.js',
+            '/renderer.js',
+            '/database.js',
+            '/auth.js',
+            '/date-utils.js',
+            '/index.html',
+            '/styles.css',
+            '/assets/icon.ico',
+            '/assets/icon.png'
+          ];
+          for (const file of required) {
+            if (!files.has(file)) throw new Error(`Missing packaged application file: ${file}`);
+          }
+          for (const prefix of ['/node_modules/electron-builder/', '/node_modules/@electron/rebuild/']) {
+            if ([...files].some((file) => file.startsWith(prefix))) {
+              throw new Error(`Development tooling was packaged: ${prefix}`);
+            }
+          }
+          if ([...files].some((file) => /\.sqlite(?:-|$)|\/\.env(?:\.|$)/i.test(file))) {
+            throw new Error('A database or environment file was included in app.asar.');
+          }
+          console.log('ASAR contains application files and excludes development tools and local data.');
+          '@
+          $verifyAsar | node -
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          $nativeFiles = Get-ChildItem -LiteralPath $nativeRoot -Filter '*.node' -Recurse -ErrorAction SilentlyContinue
+          if (-not $nativeFiles) {
+            throw 'No better-sqlite3 native binary was unpacked beside app.asar.'
+          }
+
+          $resolvedExe = (Resolve-Path $exe).Path
+          $env:EYEBALLS_SQLITE_SMOKE_TEST = '1'
+          try {
+            $process = Start-Process -FilePath $resolvedExe -PassThru
+          } finally {
+            Remove-Item Env:\EYEBALLS_SQLITE_SMOKE_TEST -ErrorAction SilentlyContinue
+          }
+          if (-not $process.WaitForExit(90000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'Packaged SQLite smoke test timed out.'
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "Packaged SQLite smoke test exited with code $($process.ExitCode)."
+          }
+          Write-Host "Packaged SQLite smoke test passed. Native file: $($nativeFiles[0].FullName)"
+
+      - name: Install, smoke test, and uninstall
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path 'release\eyeBalls-Setup.exe').Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'eyeBalls-installed'
+          $install = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$installDir") -PassThru
+          if (-not $install.WaitForExit(120000)) {
+            Stop-Process -Id $install.Id -Force
+            throw 'NSIS installer timed out.'
+          }
+          if ($install.ExitCode -ne 0) {
+            throw "NSIS installer exited with code $($install.ExitCode)."
+          }
+
+          $installedExe = Join-Path $installDir 'eyeBalls.exe'
+          if (-not (Test-Path $installedExe)) {
+            throw 'Installed eyeBalls executable was not found.'
+          }
+
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          $desktopShortcut = Get-ChildItem -LiteralPath $desktop -Filter 'eyeBalls.lnk' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          $startMenuRoot = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $startMenuShortcut = Get-ChildItem -LiteralPath $startMenuRoot -Filter 'eyeBalls.lnk' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $desktopShortcut -or -not $startMenuShortcut) {
+            throw 'Expected desktop and Start Menu shortcuts were not installed.'
+          }
+
+          $env:EYEBALLS_SQLITE_SMOKE_TEST = '1'
+          try {
+            $installedApp = Start-Process -FilePath $installedExe -PassThru
+          } finally {
+            Remove-Item Env:\EYEBALLS_SQLITE_SMOKE_TEST -ErrorAction SilentlyContinue
+          }
+          if (-not $installedApp.WaitForExit(90000)) {
+            Stop-Process -Id $installedApp.Id -Force
+            throw 'Installed application SQLite smoke test timed out.'
+          }
+          if ($installedApp.ExitCode -ne 0) {
+            throw "Installed application smoke test exited with code $($installedApp.ExitCode)."
+          }
+
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter '*uninstall*.exe' -File | Select-Object -First 1
+          if (-not $uninstaller) {
+            throw 'NSIS uninstaller was not found in the install directory.'
+          }
+          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -PassThru
+          if (-not $uninstall.WaitForExit(120000)) {
+            Stop-Process -Id $uninstall.Id -Force
+            throw 'NSIS uninstaller timed out.'
+          }
+          if (
+            $uninstall.ExitCode -ne 0 -or
+            (Test-Path $installedExe) -or
+            (Test-Path $desktopShortcut.FullName) -or
+            (Test-Path $startMenuShortcut.FullName)
+          ) {
+            throw 'NSIS uninstall did not remove the installed application.'
+          }
+          Write-Host 'NSIS installation, shortcuts, installed SQLite smoke test, and uninstall passed.'
+
+      - name: Create installer checksum and build report
+        shell: pwsh
+        run: |
+          $installer = Get-Item 'release\eyeBalls-Setup.exe' -ErrorAction Stop
+          $sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha256  $($installer.Name)" | Set-Content -LiteralPath 'release\eyeBalls-Setup.exe.sha256' -Encoding ascii
+
+          $electronVersion = node -p "require('electron/package.json').version"
+          $electronAbi = node -e "const abi=require('node-abi'); console.log(abi.getAbi(require('electron/package.json').version, 'electron'))"
+          $appVersion = node -p "require('./package.json').version"
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'eyeballs-npm-audit.json') -Destination 'release\npm-audit.json' -Force
+          $report = @(
+            'Application: eyeBalls'
+            "Version: $appVersion"
+            'Platform: Windows x64'
+            'Installer: eyeBalls-Setup.exe'
+            "Installer size: $($installer.Length) bytes"
+            "SHA-256: $sha256"
+            "Electron: $electronVersion (ABI $electronAbi)"
+            'Application package: ASAR verified; production dependencies included and development tools excluded'
+            'Native module: better-sqlite3 rebuilt for Electron; x64 PE verified'
+            'Packaged SQLite smoke test: passed with a temporary userData directory'
+            'Installed app smoke test and NSIS uninstall: passed'
+            'Production dependency audit: passed'
+            'Signing: unsigned; no Authenticode certificate configured'
+            "Full dependency audit: $env:FULL_AUDIT_HIGH high, $env:FULL_AUDIT_MODERATE moderate; findings are in npm-audit.json"
+          )
+          $report | Set-Content -LiteralPath 'release\build-report.txt' -Encoding utf8
+          Write-Host ($report -join "`n")
+
+      - name: Upload installer and application package
+        uses: actions/upload-artifact@v4
+        with:
+          name: eyeBalls-windows-x64
+          path: |
+            release/eyeBalls-Setup.exe
+            release/eyeBalls-Setup.exe.sha256
+            release/build-report.txt
+            release/npm-audit.json
+            release/win-unpacked/**
+          if-no-files-found: error
+          retention-days: 30
